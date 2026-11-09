@@ -17,11 +17,14 @@
 //   published; on macOS too (ad-hoc sealed, never notarized: build/mac-022-native). --dry-run: everything up to
 //   electron-builder, then prints its configuration and arguments.
 //   SSAM_UPDATE_URL in the environment stands for --update-url. --pack-only stops after pack/ is ready.
+//   App 0.2.9 (0.2.8 shipped without fs-extra and died at start): the build stops when node_modules does not hold the
+//   production closure of package-lock.json (run `npm ci`), when electron-builder logs "cannot find path for dependency",
+//   and when an app.asar lacks a package of that closure or cannot load it from inside itself (scripts/asar-closure.mjs).
 // A macOS build (DMG, ZIP for the updater, signing) only runs on a Mac; a Windows build runs on Windows (or on
 // Linux with wine, which this script does not set up).
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { extractZip } from './zip.mjs';
 import { verifyPack } from '../src/main/core/pack-sync.mjs';
@@ -32,6 +35,7 @@ import { signingOf, signingConfig, testUnsignedConfig, updaterConfigProblems, si
 import { publisherNames } from '../src/main/core/update-model.mjs';
 import { packProblems } from './pack-pins.mjs';
 import { createHash } from 'node:crypto';
+import { builderOutputProblems, nodeModulesProblems, checkPackagedDependencies } from './asar-closure.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = path.resolve(here, '..');
@@ -205,6 +209,26 @@ export function mainBundleKeyProblem(bundleText, spki) {
   return null;
 }
 
+// cmd.exe sees no PATH at all when it is longer than 8191 characters: every npm script and electron-builder's `npm list`
+// (through npm.cmd) then fail to find node or npm, and the module collector silently drops dependencies.
+export function pathProblem(env = process.env, platform = process.platform) {
+  const value = String(env.PATH ?? env.Path ?? '');
+  return platform === 'win32' && value.length > 8191 ? `PATH is ${value.length} characters; cmd.exe ignores a PATH over 8191, so npm and electron-builder cannot run node or npm: build with a shorter PATH (e.g. C:\\Program Files\\nodejs;C:\\WINDOWS\\system32;C:\\WINDOWS)` : null;
+}
+
+// A child whose output goes to this console as it comes and is also kept (electron-builder logs a dropped dependency and
+// still exits 0: the text is the only evidence).
+export function runTee(command, args, options) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks = [];
+    child.stdout.on('data', chunk => { chunks.push(chunk); process.stdout.write(chunk); });
+    child.stderr.on('data', chunk => { chunks.push(chunk); process.stderr.write(chunk); });
+    child.on('error', reject);
+    child.on('close', status => resolve({ status, output: Buffer.concat(chunks).toString('utf8') }));
+  });
+}
+
 async function main() {
   const options = parse(process.argv.slice(2));
   // The native core is signed first (its hash goes into pack.json), then its trust anchors are checked. The unsigned test
@@ -249,6 +273,12 @@ async function main() {
   // electron-builder lists the production dependencies with `npm list --json` (package-lock.json): without npm on PATH it
   // fails later with "No JSON content found in output".
   if (!findOnPath('npm')) throw new Error('electron-builder needs npm on PATH (it lists the production dependencies with npm list); install Node.js with npm');
+  const longPath = pathProblem();
+  if (longPath) throw new Error(longPath);
+  // App 0.2.8 shipped without fs-extra: node_modules did not match package-lock.json and electron-builder dropped the
+  // closure of electron-updater. The production closure of the lock must be in node_modules before packaging.
+  const modules = nodeModulesProblems(app);
+  if (modules.length) throw new Error('node_modules does not hold the production dependencies of package-lock.json: ' + modules.join('; '));
   // electron-vite first: src/ -> out/ (main, preload, the React panel), what electron-builder packs.
   // The update key goes to this child only, explicitly (empty when the build takes none), never from the parent environment.
   const vite = spawnSync(process.execPath, [path.join(app, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js'), 'build'], { cwd: app, stdio: 'inherit', env: { ...process.env, SSAM_BUILD_UPDATE_SPKI: updateSpki } });
@@ -286,11 +316,17 @@ async function main() {
   }
   console.log('electron-builder ' + args.slice(1).join(' '));
   if (options.dryRun) { console.log('dry-run config ' + fs.readFileSync(config, 'utf8')); return; }
-  const result = spawnSync(process.execPath, args, { cwd: app, stdio: 'inherit', env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY ?? 'false' } });
+  const result = await runTee(process.execPath, args, { cwd: app, env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY ?? 'false' } });
   if (result.status !== 0) throw new Error('electron-builder failed with code ' + result.status);
+  const dropped = builderOutputProblems(result.output);
+  if (dropped.length) throw new Error('electron-builder did not pack every runtime dependency (it exits 0 anyway): ' + dropped.join('; '));
   const dist = path.join(app, 'dist');
   const files = fs.readdirSync(dist).filter(name => /\.(exe|dmg|zip|yml|blockmap)$/.test(name));
   console.log('dist: ' + files.join(', '));
+  // Every app.asar holds the whole production closure of package-lock.json at its versions, and loads it with Node's own
+  // resolution inside the extracted archive (the check that would have stopped 0.2.8: "Cannot find module 'fs-extra'").
+  const closure = checkPackagedDependencies(dist, app);
+  if (closure.length) throw new Error('the packaged app lacks runtime dependencies: ' + closure.join('; '));
   if (options.platform === 'win') checkWindowsOutput(dist, options);
 }
 
