@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { lockClosure, resolveLockKey, builderOutputProblems, nodeModulesProblems, asarClosureProblems, asarRequireProblems, bareImports, findAsars, checkPackagedDependencies, loadAsar } from '../../scripts/asar-closure.mjs';
 import { pathProblem } from '../../scripts/build.mjs';
 
@@ -50,7 +52,14 @@ function appTree(root, { withoutHoistedB = false } = {}) {
 }
 async function packAsar(root) {
   const out = path.join(tmp('ssam-asar-out-'), 'app.asar');
-  await asar.createPackage(root, out);
+  // createPackage requests the stream's end before its writes have drained.
+  // Wait for the packer process to exit before inspecting the archive bytes.
+  const entry = createRequire(import.meta.url).resolve('@electron/asar');
+  const result = spawnSync(process.execPath, ['-e',
+    'require(process.argv[1]).createPackage(process.argv[2], process.argv[3]).catch(error => { console.error(error); process.exitCode = 1; })',
+    entry, root, out], { encoding: 'utf8' });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
   return out;
 }
 
