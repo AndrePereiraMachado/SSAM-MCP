@@ -29,7 +29,7 @@ for (const file of verified.pack.files) {
 for (const [project, folder] of helpers) {
   const destination = path.join(output, folder);
   const result = spawnSync('dotnet', ['publish', path.join(app, project), '-restore', '-c', 'Release', '-r', 'win-x64',
-    '--self-contained', 'true', '-p:DebugType=None', '-p:DebugSymbols=false', '-o', destination, '--nologo'],
+    '--self-contained', 'true', '-p:RuntimeFrameworkVersion=10.0.15', '-p:DebugType=None', '-p:DebugSymbols=false', '-o', destination, '--nologo'],
   { cwd: app, stdio: 'inherit', windowsHide: true });
   if (result.status !== 0) throw new Error('Self-contained helper build failed: ' + project);
   for (const name of fs.readdirSync(destination)) {
