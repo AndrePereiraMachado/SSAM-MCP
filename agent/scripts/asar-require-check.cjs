@@ -8,8 +8,13 @@ const path = require('node:path');
 const Module = require('node:module');
 
 const plan = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const root = path.resolve(plan.root);
-const inside = file => { const relative = path.relative(root, file); return relative && !relative.startsWith('..') && !path.isAbsolute(relative); };
+// Node resolves module filenames through links. Compare with the same physical
+// root (macOS temporary directories, for example, may come via /var).
+const root = fs.realpathSync(plan.root);
+const inside = file => {
+  const relative = path.relative(root, file);
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+};
 const problems = [];
 const outside = new Set();
 
