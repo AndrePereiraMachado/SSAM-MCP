@@ -78,7 +78,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          node --input-type=module -e 'if (!/^[A-Za-z0-9._-]+\.tar\.gz$/.test(process.env.PACK_ASSET) || !/^[a-fA-F0-9]{64}$/.test(process.env.PACK_SHA256)) process.exit(1)'
+          node --input-type=module -e 'if (!/^[A-Za-z0-9._-]+[.]tar[.]gz$/.test(process.env.PACK_ASSET) || !/^[a-fA-F0-9]{64}$/.test(process.env.PACK_SHA256)) throw Error("Expected a .tar.gz asset name and a full SHA-256 digest")'
           mkdir -p "$RUNNER_TEMP/ssam-pack"
           gh release download "$PACK_RELEASE" --repo "$REPOSITORY" --pattern "$PACK_ASSET" --dir "$RUNNER_TEMP/ssam-pack"
           node --input-type=module -e 'import fs from "node:fs"; import crypto from "node:crypto"; const p=process.env.RUNNER_TEMP+"/ssam-pack/"+process.env.PACK_ASSET; if(crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")!==process.env.PACK_SHA256.toLowerCase()) throw Error("Runtime archive hash differs")'
