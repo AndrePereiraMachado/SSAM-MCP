@@ -200,7 +200,7 @@ jobs:
               native: createHash('sha256').update(fs.readFileSync(path.join(pack, manifest.nativeCore.path))).digest('hex') };
             console.log(JSON.stringify(summary, null, 2));
             if (hello.agent.version !== '0.4.14-native' || hello.agent.runtime !== 'native-aot' || hello.agent.platform !== 'darwin') throw new Error('unexpected agent');
-            if (JSON.stringify(hello.pack.odcBridges) !== '["v111"]' || hello.pack.odcBridge !== 'v111') throw new Error('unexpected ODC bridges');
+            if (JSON.stringify(hello.pack.odcBridges) !== '["v112"]' || hello.pack.odcBridge !== 'v112') throw new Error('unexpected ODC bridges');
             if (hello.pack.o11BuiltFor !== '11.55.100' || manifest.odcBuiltFor !== '1.7.36.11310') throw new Error('unexpected Studio build targets');
             if (manifest.bridgeOffer !== false) throw new Error('Remote bridge offers must remain disabled');
             if (!hello.agent.kinds.includes('credential.session') || !hello.agent.kinds.includes('document.fetch')) throw new Error('Required r40 kinds missing');

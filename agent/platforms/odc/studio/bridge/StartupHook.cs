@@ -13,6 +13,8 @@ using OutSystems.Model.Enumerations;
 using OutSystems.Model.Merge;
 using OutSystems.ObjectKeys;
 using ServiceStudio.Model;
+using ServiceStudio.Framework;
+using ServiceStudio.Framework.Model;
 using ServiceStudio.Framework.ReferencesManager;
 using ServiceStudio.Presenter;
 using ServiceStudio.Presenter.AddRemoveReferences;
@@ -32,9 +34,9 @@ public static class StartupHook { public static void Initialize() => Bridge.Star
 // model directly: every mutation goes through a native merge with a hash-checked base
 // and an immutable candidate, and every command appends one line to the operations journal.
 internal static partial class Bridge {
-    // One source, one name per Studio runtime (Bridge.csproj): v111 for the net10 ODC Studios, v108 for the net8 ones.
+    // One source, one name per Studio runtime (Bridge.csproj): v112 for the net10 ODC Studios, v108 for the net8 ones.
 #if NET10_0_OR_GREATER
-    public const string Version = "v111";
+    public const string Version = "v112";
 #else
     public const string Version = "v108";
 #endif
@@ -1116,7 +1118,7 @@ internal static partial class Bridge {
         Require(asset != null, "The server returned no asset for " + module + " (key " + key + ").");
         var converter = FindStatic("ToModuleInfoMetadata", p => p.Length == 1 && p[0].ParameterType.IsInstanceOfType(asset!));
         Require(converter != null, "Native ToModuleInfoMetadata(AssetInfo) was not found.");
-        var moduleInfo = converter!.Invoke(null, new object[] { asset! })!;
+        var moduleInfo = (ModuleInfo)converter!.Invoke(null, new object[] { asset! })!;
         var name = Member(moduleInfo, "Name")?.ToString() ?? module;
         var applicationKey = (ObjectKey)(Member(moduleInfo, "ApplicationKey") ?? throw new InvalidOperationException("ModuleInfo has no ApplicationKey for " + module + "."));
         var applicationName = Member(moduleInfo, "ApplicationName")?.ToString() ?? "";
@@ -1125,23 +1127,18 @@ internal static partial class Bridge {
         var revision = Member(moduleInfo, "Revision");
         File.WriteAllText(Path.Combine(Snapshots, name + "-moduleinfo.json"), JsonSerializer.Serialize(new { ok = true, module = name, moduleKey = key.ToString(), source = "server", capturedAt = DateTimeOffset.UtcNow.ToString("o"), applicationKey = applicationKey.ToString(), applicationName, isolated, versionId, revision = revision?.ToString(), assetRevision = asset!.Revision, assetName = asset.Name }, Json));
         c.Module = name; c.ModuleKey = key.ToString();
-        var method = typeof(DownloadAndOpen).GetMethod("ExecuteCreatingNewAggregatorAsync", BindingFlags.Public | BindingFlags.Static);
-        Require(method != null, "Native DownloadAndOpen.ExecuteCreatingNewAggregatorAsync is not available.");
-        var parameters = method!.GetParameters();
-        var sourceType = parameters.Single(p => p.Name == "eSpaceOpenedFrom").ParameterType;
-        var sourceNames = Enum.GetNames(sourceType);
-        var sourceName = sourceNames.FirstOrDefault(n => n.Contains("Server", StringComparison.OrdinalIgnoreCase) || n.Contains("Environment", StringComparison.OrdinalIgnoreCase) || n.Contains("Organization", StringComparison.OrdinalIgnoreCase)) ?? sourceNames[0];
-        var source = Enum.Parse(sourceType, sourceName);
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        TryWrite(Path.Combine(Snapshots, "open-server-" + name + "-" + DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss") + ".json"), new { at = DateTimeOffset.UtcNow, name, key = key.ToString(), applicationName, applicationKey = applicationKey.ToString(), isolated, versionId, source = sourceName, sourceNames });
-        var queued = top.ExecuteInContext(() => {
-            started.TrySetResult();
-            if (RuntimeImplementation.Instance.Aggregators.Any(a => a.ActiveESpace?.Key.ToString() == key.ToString())) return;
-            method.Invoke(null, new object?[] { top, "Opening " + name, applicationName, applicationKey, isolated, versionId, key, name, null, false, false, source, false, null, true });
-        }, executeWhenTopLevelIsIdle: true);
-        if (await Task.WhenAny(started.Task, Task.Delay(TimeSpan.FromSeconds(20))) != started.Task)
-            throw new InvalidOperationException("Studio top-level presenter did not become idle within 20 s; the open request stays queued and is guarded against duplicates. Modal windows: " + JsonSerializer.Serialize(DescribeWindows(await Ui(ModalWindows))));
-        await queued;
+        const ESpaceOpenedFromSource source = ESpaceOpenedFromSource.PublishedVersion;
+        var sourceName = source.ToString();
+        TryWrite(Path.Combine(Snapshots, "open-server-" + name + "-" + DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss") + ".json"), new { at = DateTimeOffset.UtcNow, name, key = key.ToString(), applicationName, applicationKey = applicationKey.ToString(), isolated, versionId, source = sourceName });
+        await Ui(() => {
+            if (RuntimeImplementation.Instance.Aggregators.Any(a => a.ActiveESpace?.Key.ToString() == key.ToString())) return false;
+            Require(c.Turn?.Overran != true, "The open command expired before Studio began opening the module.");
+            c.HandedOff = true;
+            // This is the Studio menu entry point. It schedules the download on
+            // the new aggregator itself and retains the published revision's linkage.
+            DownloadAndOpen.OpenModuleFromEnvironment(top, moduleInfo, true, source);
+            return true;
+        });
         var deadline = DateTimeOffset.UtcNow.AddSeconds(180);
         while (!await Ui(() => RuntimeImplementation.Instance.Aggregators.Any(a => a.ActiveESpace?.Key.ToString() == key.ToString()))) {
             if (DateTimeOffset.UtcNow > deadline) throw new InvalidOperationException("Document opening is unconfirmed after 180 s; do not retry blindly. Modal windows: " + JsonSerializer.Serialize(DescribeWindows(await Ui(ModalWindows))));
