@@ -122,7 +122,7 @@ $tree = Join-Path $work 'tree'
 function Test-Forbidden([string]$relative) {
   $r = $relative -replace '/', '\'
   # These are versioned program sources, not runtime credential storage.
-  if ($r -in @('agent\lib\credential-session.mjs','agent\lib\credential-vault.ps1','agent\lib\credential-auth.ps1')) { return $false }
+  if ($r -in @('agent\lib\credential-session.mjs','agent\lib\credential-session-lifetime.mjs','agent\lib\credential-vault.ps1','agent\lib\credential-auth.ps1')) { return $false }
   if ($r -match '\.(cs|csproj|sln|pdb|key|pfx|snk)$') { return $true }
   if ($r -match '(^|\\)\.local(\\|$)') { return $true }
   if ($r -match '(^|\\)(credential[^\\]*|tokens\.json|[^\\]*\.credentials\.json|config\.json)$') { return $true }

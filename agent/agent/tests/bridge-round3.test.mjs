@@ -40,7 +40,7 @@ for (const invalid of ['missing', 'other', 'entrypoint']) test('R3.1 manifest re
   assert.equal(await f.install(offer), false); assert.equal(f.checks(), 0);
 });
 test('R3.1 native verifier accepts real Microsoft provider chains without PowerShell', async () => {
-  const executable = path.join(code, 'native/Ssam.Agent/bin/Release/net10.0/ssam-agent.exe');
+  const executable = process.env.SSAM_NATIVE_EXE || path.join(code, 'native/Ssam.Agent/bin/Release/net10.0/ssam-agent.exe');
   const result = await run(executable, ['authenticode', '--file', 'C:/t/vigia-auto/round2-e2e/v100/bin/Release/net10.0/Microsoft.Diagnostics.NETCore.Client.dll', '--signer', 'microsoft']);
   assert.equal(JSON.parse(result.stdout).ok, true);
 });
