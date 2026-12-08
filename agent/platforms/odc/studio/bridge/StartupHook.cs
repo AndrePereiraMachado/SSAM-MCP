@@ -32,9 +32,9 @@ public static class StartupHook { public static void Initialize() => Bridge.Star
 // model directly: every mutation goes through a native merge with a hash-checked base
 // and an immutable candidate, and every command appends one line to the operations journal.
 internal static partial class Bridge {
-    // One source, one name per Studio runtime (Bridge.csproj): v109 for the net10 ODC Studios, v108 for the net8 ones.
+    // One source, one name per Studio runtime (Bridge.csproj): v110 for the net10 ODC Studios, v108 for the net8 ones.
 #if NET10_0_OR_GREATER
-    public const string Version = "v109";
+    public const string Version = "v110";
 #else
     public const string Version = "v108";
 #endif

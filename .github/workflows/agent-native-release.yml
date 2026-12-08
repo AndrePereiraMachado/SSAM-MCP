@@ -116,7 +116,7 @@ jobs:
         run: >-
           node --test tests/native/channel.test.mjs tests/native/workspace.test.mjs
           tests/native/studio-policy.test.mjs tests/native/app-integration.test.mjs
-          tests/native/studio-build-plan.test.mjs tests/native/mac-bridge-build.test.mjs
+          tests/native/studio-build-plan.test.mjs tests/native/current-studio-builds.test.mjs tests/native/mac-bridge-build.test.mjs
       - name: Test r40 Node routing
         run: node --test agent/tests/mac-private-helper.test.mjs agent/tests/credential-concurrency.test.mjs agent/tests/credential-lifetime.test.mjs
 
@@ -200,7 +200,8 @@ jobs:
               native: createHash('sha256').update(fs.readFileSync(path.join(pack, manifest.nativeCore.path))).digest('hex') };
             console.log(JSON.stringify(summary, null, 2));
             if (hello.agent.version !== '0.4.14-native' || hello.agent.runtime !== 'native-aot' || hello.agent.platform !== 'darwin') throw new Error('unexpected agent');
-            if (JSON.stringify(hello.pack.odcBridges) !== '["v108","v109"]' || hello.pack.odcBridge !== 'v108') throw new Error('unexpected ODC bridges');
+            if (JSON.stringify(hello.pack.odcBridges) !== '["v110"]' || hello.pack.odcBridge !== 'v110') throw new Error('unexpected ODC bridges');
+            if (hello.pack.o11BuiltFor !== '11.55.100' || manifest.odcBuiltFor !== '1.7.35.11210') throw new Error('unexpected Studio build targets');
             if (manifest.bridgeOffer !== false) throw new Error('Remote bridge offers must remain disabled');
             if (!hello.agent.kinds.includes('credential.session') || !hello.agent.kinds.includes('document.fetch')) throw new Error('Required r40 kinds missing');
             if (summary.credentialStored) throw new Error('the throwaway credential was stored');
