@@ -6,15 +6,15 @@ import path from 'node:path';
 import { STUDIO_WINDOW, studioBuildPlan, coverageMatrix } from '../../scripts/studio-build-plan.mjs';
 import { fileURLToPath } from 'node:url';
 
-test('all six releases use their own Studio references and runtime, without implying live validation', t => {
+test('all listed releases use their own Studio references and runtime, without implying live validation', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssam-build-window-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const lane of ['odc', 'o11']) {
-    assert.equal(STUDIO_WINDOW[lane].length, 3);
+    assert.equal(STUDIO_WINDOW[lane].length, 4);
     for (const [i, release] of STUDIO_WINDOW[lane].entries()) {
       const dir = path.join(root, lane, release); fs.mkdirSync(dir, { recursive: true });
       const entry = lane === 'odc' ? 'ODCStudio' : 'ServiceStudio';
-      const tfm = ['net10.0', 'net9.0', 'net8.0'][i];
+      const tfm = ['net10.0', 'net10.0', 'net9.0', 'net8.0'][i];
       fs.writeFileSync(path.join(dir, entry + '.runtimeconfig.json'), JSON.stringify({ runtimeOptions: { tfm } }));
       fs.writeFileSync(path.join(dir, entry + '.dll'), 'fixture');
       const plan = studioBuildPlan({ lane, dir, version: release + '.123' }, root, 'v98');
@@ -24,7 +24,7 @@ test('all six releases use their own Studio references and runtime, without impl
       assert.equal(plan.projects.length, lane === 'odc' ? 1 : 2);
     }
   }
-  assert.equal(coverageMatrix().length, 6);
+  assert.equal(coverageMatrix().length, 8);
   assert.ok(coverageMatrix().every(r => r.build === 'not-tested' && r.live === 'not-tested'));
 });
 
