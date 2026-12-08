@@ -38,11 +38,21 @@ export function createLoginBrake({ file, scope, unavailableCode = 'CREDENTIAL_LO
   };
 }
 
+// What signs a person in is long: a session id, a token. A value under this length (1, en, true) is found by chance in any page, so it is
+// never searched for; a longer one that a page echoes is taken out of what leaves this machine, and the page is still read. Named public
+// routing metadata is never a secret. The native core has the same rule (CookieSensitivity.IsSecretGrade).
+const publicCookieMetadata = JSON.parse(fs.readFileSync(new URL('./public-cookie-metadata.json', import.meta.url), 'utf8'));
+export const COOKIE_SECRET_GRADE_LENGTH = 16;
+const whole = (pattern, value) => new RegExp('^(?:' + pattern + ')$').test(value);
+export const cookieSecretGrade = (name, value) => typeof value === 'string' && value.length >= COOKIE_SECRET_GRADE_LENGTH
+  && !(typeof name === 'string' && Object.entries(publicCookieMetadata).some(([key, pattern]) => whole(key, name) && whole(pattern, value)));
+
 export function createCookieStore() {
   const jars = new Map();
   return {
     header: key => [...(jars.get(key)?.entries() ?? [])].map(([name, value]) => name + '=' + value).join('; '),
     delete: key => jars.delete(key),
+    secrets: key => [...(jars.get(key)?.entries() ?? [])].filter(([name, value]) => cookieSecretGrade(name, value)).map(([, value]) => value),
     store(key, encoded) {
       for (const item of Array.isArray(encoded) ? encoded : []) {
         const first = Buffer.from(String(item), 'base64').toString('utf8').split(';')[0], mark = first.indexOf('=');

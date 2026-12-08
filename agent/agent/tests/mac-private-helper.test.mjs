@@ -68,7 +68,7 @@ test('Mac private store failures retain fixed actionable codes without forwardin
       error => error.code === code && !error.message.includes('private-sentinel'));
   }
 });
-for (const method of ['GET','POST']) test('Mac Users propagates cookie privacy refusal without content and preserves '+method+' execution state', async () => {
+for (const method of ['GET','POST']) test('Mac Users propagates the helper privacy refusal without content and preserves '+method+' execution state', async () => {
   const root=fixture(); let opened;
   const { EventEmitter }=await import('node:events'); const { PassThrough }=await import('node:stream');
   const form='<html><form method="post" action="User_List.aspx"><input type="hidden" name="__OSVSTATE" value="s"><input id="x_wtSearchInput" name="s"><input type="submit" name="b" value="Search"></form></html>';

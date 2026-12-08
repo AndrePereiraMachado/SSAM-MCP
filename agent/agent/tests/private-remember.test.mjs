@@ -82,3 +82,34 @@ for (const guard of ['generation','secret']) test('Users POST '+guard+' guard re
  await assert.rejects(agent.execute({host,op:'search',text:'ana'}),e=>e.code===(guard==='generation'?'USERS_SESSION_CHANGED':'USERS_PRIVATE_RESPONSE_REFUSED')&&e.executed===null&&!e.message.includes('nothing was sent'));
  assert.equal(posts,1);
 });
+
+// The refusal of 08/12 (Mac, USERS_PRIVATE_RESPONSE_REFUSED on every page): a cookie is looked for in a page only when it has the size of a
+// secret, and then it is taken out of what leaves this machine; the page is still read. The password still refuses the whole answer.
+for (const platform of ['win32','darwin']) test('Users on '+platform+' takes a session cookie echo out of the page and leaves common cookie values alone',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'cookie-grade-'));let opened;
+ fs.mkdirSync(path.join(root,'native'));fs.writeFileSync(path.join(root,'native','ssam-agent'),'synthetic executable');fs.writeFileSync(path.join(root,'pack.json'),JSON.stringify({nativeCore:{runtime:'native-aot',path:'native/ssam-agent'}}));
+ const session='0123456789abcdef0123456789abcdef';
+ const b64=text=>Buffer.from(text).toString('base64');
+ const answer=mode=>mode==='login'?{ok:true,authenticated:true,setCookie:[b64('session='+session+'; path=/'),b64('lang=en; path=/'),b64('seen=true; path=/'),b64('n=1; path=/')]}
+  :mode==='request'?{ok:true,status:200,contentType:b64('text/html'),location:b64('/Users/'+session),body:b64('<html><input value="'+session+'"><td>en</td> true 1</html>')}:{ok:true,hosts:[],available:true};
+ const agent=createUsersKind({dataRoot:root,runtimeRoot:root,platform,lookup:async()=>[{address:'93.184.216.34'}],
+  start:(file,args,input)=>{opened=child();fs.writeFileSync(platform==='darwin'?JSON.parse(input).options.promptStatusPath:args[args.indexOf('-PromptStatusPath')+1],'visible');return opened;},
+  exec:async(file,args,input)=>JSON.stringify(answer(platform==='darwin'?JSON.parse(input).mode:args[args.indexOf('-Mode')+1]))});
+ await agent.execute({host,op:'prompt'});opened.finish({...saved,profile:undefined});await tick();await tick();
+ await agent.execute({host,op:'login'});
+ const page=await agent.execute({host,op:'request',url:'https://'+host+'/Users/User_List.aspx'});
+ assert.equal(Buffer.from(page.body,'base64').toString(),'<html><input value="[redacted]"><td>en</td> true 1</html>');
+ assert.equal(Buffer.from(page.location,'base64').toString(),'/Users/[redacted]');
+ assert.equal(Buffer.from(page.contentType,'base64').toString(),'text/html');
+ assert.deepEqual(page.notes,['Sensitive authentication values were removed from the response.']);
+});
+test('Users never searches a page for a cookie value under the size of a secret',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'cookie-short-'));let opened;const b64=text=>Buffer.from(text).toString('base64');
+ const html='<html>0123456789abcde en true 1 a</html>';
+ const agent=createUsersKind({dataRoot:root,platform:'win32',lookup:async()=>[{address:'93.184.216.34'}],start:(file,args)=>{opened=child();fs.writeFileSync(args[args.indexOf('-PromptStatusPath')+1],'visible');return opened;},
+  exec:async(file,args)=>{const mode=args[args.indexOf('-Mode')+1];return JSON.stringify(mode==='login'?{ok:true,authenticated:true,setCookie:['short=0123456789abcde','lang=en','seen=true','n=1','s=a'].map(c=>b64(c+'; path=/'))}:mode==='request'?{ok:true,status:200,contentType:b64('text/html'),body:b64(html)}:{ok:true,hosts:[],available:true});}});
+ await agent.execute({host,op:'prompt'});opened.finish({...saved,profile:undefined});await tick();await tick();
+ await agent.execute({host,op:'login'});
+ const page=await agent.execute({host,op:'request',url:'https://'+host+'/Users/User_List.aspx'});
+ assert.equal(Buffer.from(page.body,'base64').toString(),html);assert.equal(page.notes,undefined);
+});

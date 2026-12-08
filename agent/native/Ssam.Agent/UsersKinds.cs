@@ -597,6 +597,7 @@ internal sealed partial class UsersKinds
         foreach (var (name, value) in fields ?? []) pairs.Add((JsonNode)new JsonArray(name, value));
         var request = new JsonObject { ["url"] = url, ["method"] = method, ["fields"] = pairs, ["secretRefs"] = secretRefs ?? [], ["cookie"] = CookieHeader(host) };
         var input = Convert.ToBase64String(Encoding.UTF8.GetBytes(request.ToJsonString()));
+        var cookieSecrets = CookieSensitivity.SecretGradeValues(CookieHeader(host));
         var page = await Call("request", host, new JsonObject(), input, method == "POST" ? null : false, token);
         var body = Word(page["body"]) ?? "";
         // A larger answer would go through the server's disk as a blob, and stop the server that reads it.
@@ -606,7 +607,22 @@ internal sealed partial class UsersKinds
         if (UsersPage.IsLoginPage(html)) lock (sync) { jars.Remove(host); unproven.Remove(host); }
         else if (page["status"] is JsonValue code && code.TryGetValue<int>(out var number) && number == 200)
             lock (sync) if (unproven.Remove(host)) SetFailures(host, 0);
-        return new Answer(page["status"], Word(page["location"]) ?? "", Word(page["contentType"]) ?? "", body, html, page["notes"]);
+        // What leaves this machine has no session cookie in it, the one sent or the one this answer set: a page that echoes one is read
+        // without it. Only a value with the size of a secret is looked for (CookieSensitivity), the same rule on Windows and on the Mac.
+        cookieSecrets.AddRange(CookieSensitivity.SecretGradeValues(CookieHeader(host)));
+        var notes = page["notes"]; var location = Word(page["location"]) ?? ""; var contentType = Word(page["contentType"]) ?? "";
+        string Out(string encoded, bool mime = false)
+        {
+            string text;
+            try { text = Encoding.UTF8.GetString(Convert.FromBase64String(encoded)); } catch (FormatException) { return encoded; }
+            if (mime && CredentialKinds.ResponseType(text) == text) return encoded;
+            var clean = CredentialKinds.RedactText(cookieSecrets, text);
+            if (clean == text) return encoded;
+            notes = new JsonArray("Sensitive authentication values were removed from the response.");
+            return Convert.ToBase64String(Encoding.UTF8.GetBytes(clean));
+        }
+        if (cookieSecrets.Count > 0) { body = Out(body); location = Out(location); contentType = Out(contentType, true); }
+        return new Answer(page["status"], location, contentType, body, html, notes);
     }
     private async Task<string> ReadPage(string host, string route, CancellationToken token)
     {

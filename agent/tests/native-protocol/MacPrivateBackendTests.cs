@@ -94,6 +94,13 @@ public class MacPrivateBackendTests
         Assert.True(result!["available"]!.GetValue<bool>()); Assert.Equal(1,calls);
     }
 
+    static string Decoded(JsonNode? value) => Encoding.UTF8.GetString(Convert.FromBase64String(value!.GetValue<string>()));
+    static JsonObject UsersRequest(string cookie) {
+        var envelope=Envelope("request","users"); var request=envelope["request"]!.AsObject();
+        request["privateCredential"]=new JsonObject { ["username"]="synthetic",["password"]="synthetic-password" };
+        request["url"]="https://tenant.example/Users/User_List.aspx"; request["method"]="GET"; request["cookie"]=cookie;
+        return envelope;
+    }
     [Theory]
     [InlineData("body","old")]
     [InlineData("body","new")]
@@ -101,7 +108,7 @@ public class MacPrivateBackendTests
     [InlineData("location","new")]
     [InlineData("contentType","old")]
     [InlineData("contentType","new")]
-    public async Task FullUsersKindWithholdsOldAndNewCookieEchoes(string field,string generation) {
+    public async Task FullUsersKindTakesOldAndNewCookieEchoesOutAndStillReadsThePage(string field,string generation) {
         var root=Path.Combine(Path.GetTempPath(),"mac-cookie-"+Guid.NewGuid().ToString("N"));
         var oldCookie="sentinel-old-cookie"; var newCookie="sentinel-new-cookie";
         var users=new UsersKinds(root,"synthetic",root) { ForceMac=true, Lookup=_=>Task.FromResult(new[]{"93.184.216.34"}) };
@@ -110,33 +117,71 @@ public class MacPrivateBackendTests
             return MacPrivateBackend.ExecuteAsync(envelope,ct,testStore:new Store(),testHttp:(uri,method,jar,body,type,auth,scheme,c,h)=> {
                 Assert.Contains(oldCookie,jar.GetCookieHeader(uri)); jar.Add(uri,new System.Net.Cookie("session",newCookie,"/"));
                 var echo=generation=="old"?oldCookie:newCookie;
-                return Task.FromResult(new MacHttpResponse(200,Encoding.UTF8.GetBytes(field=="body"?echo:"<html>safe</html>"),field=="contentType"?"text/"+echo:"text/html",field=="location"?"/Users/"+echo:""));
+                return Task.FromResult(new MacHttpResponse(200,Encoding.UTF8.GetBytes(field=="body"?"<html>"+echo+" kept</html>":"<html>safe</html>"),field=="contentType"?"text/"+echo:"text/html",field=="location"?"/Users/"+echo:""));
             });
         };
         users.ApplyLoginCompletion("tenant.example","{\"ok\":true,\"saved\":true,\"remembered\":false,\"privateCredential\":{\"username\":\"synthetic\",\"password\":\"synthetic-password\"}}",0);
         await users.Execute(new JsonObject { ["op"]="login",["host"]="tenant.example" },default);
-        var error=await Assert.ThrowsAsync<AgentFault>(()=>users.Execute(new JsonObject { ["op"]="request",["host"]="tenant.example",["url"]="https://tenant.example/Users/User_List.aspx" },default));
-        Assert.Equal("USERS_PRIVATE_RESPONSE_REFUSED",error.Code); Assert.DoesNotContain(oldCookie,error.Message); Assert.DoesNotContain(newCookie,error.Message); Assert.False(error.Executed);
+        var result=await users.Execute(new JsonObject { ["op"]="request",["host"]="tenant.example",["url"]="https://tenant.example/Users/User_List.aspx" },default);
+        var all=Decoded(result!["body"])+"|"+Decoded(result["location"])+"|"+Decoded(result["contentType"]);
+        Assert.DoesNotContain(oldCookie,all); Assert.DoesNotContain(newCookie,all); Assert.Contains("[redacted]",Decoded(result[field]));
+        Assert.Contains(field=="body"?" kept</html>":"<html>safe</html>",Decoded(result["body"])); Assert.NotNull(result["notes"]);
+    }
+    // The refusal of 08/12: a cookie whose value is a common word is in every page, and each Users page was refused for it.
+    [Theory]
+    [InlineData("session=a","a")]
+    [InlineData("flag=1; lang=en; seen=true","<html><a href='?p=1'>en</a> true 1</html>")]
+    [InlineData("short=0123456789abcde","<html>0123456789abcde</html>")]
+    public async Task CookiesWithoutTheSizeOfASecretNeverRefuseOrChangeAPage(string cookie,string page) {
+        var result=await MacPrivateBackend.ExecuteAsync(UsersRequest(cookie),default,testStore:new Store(),testHttp:(u,m,j,b,t,a,s,c,h)=>Task.FromResult(new MacHttpResponse(200,Encoding.UTF8.GetBytes(page),"application/json","")));
+        Assert.True(result["ok"]!.GetValue<bool>()); Assert.Equal(page,Decoded(result["body"])); Assert.Null(result["notes"]);
+        Assert.Equal("application/json",Decoded(result["contentType"]));
+    }
+    [Fact]
+    public async Task LongCookieRepeatedInThePageIsTakenOutAndThePageIsRead() {
+        const string cookie="0123456789abcdef0123456789abcdef";
+        var result=await MacPrivateBackend.ExecuteAsync(UsersRequest("session="+cookie+"; lang=en"),default,testStore:new Store(),testHttp:(u,m,j,b,t,a,s,c,h)=>Task.FromResult(new MacHttpResponse(200,Encoding.UTF8.GetBytes("<html><input value='"+cookie+"'><script>var s='"+cookie+"';</script><td>ken</td> en</html>"),"text/html","")));
+        Assert.True(result["ok"]!.GetValue<bool>());
+        Assert.Equal("<html><input value='[redacted]'><script>var s='[redacted]';</script><td>ken</td> en</html>",Decoded(result["body"])); Assert.NotNull(result["notes"]);
     }
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShortCookiesDoNotCorruptCanonicalMimeButBodyEchoIsRefused(bool echo) {
-        var envelope=Envelope("request","users"); var request=envelope["request"]!.AsObject();
-        request["privateCredential"]=new JsonObject { ["username"]="synthetic",["password"]="synthetic-password" };
-        request["url"]="https://tenant.example/Users/User_List.aspx"; request["method"]="GET"; request["cookie"]="session=a";
-        var result=await MacPrivateBackend.ExecuteAsync(envelope,default,testStore:new Store(),testHttp:(u,m,j,b,t,a,s,c,h)=>Task.FromResult(new MacHttpResponse(200,Encoding.UTF8.GetBytes(echo?"a":"{}"),"application/json","")));
-        Assert.Equal(!echo,result["ok"]!.GetValue<bool>());
-        if(!echo) Assert.Equal("application/json",Encoding.UTF8.GetString(Convert.FromBase64String(result["contentType"]!.GetValue<string>())));
-        else Assert.Equal("USERS_PRIVATE_RESPONSE_REFUSED",result["code"]!.GetValue<string>());
+    [InlineData("body")]
+    [InlineData("location")]
+    [InlineData("contentType")]
+    public async Task AdministratorPasswordInTheAnswerIsStillRefusedWhole(string field) {
+        var result=await MacPrivateBackend.ExecuteAsync(UsersRequest("session=0123456789abcdef0123456789abcdef"),default,testStore:new Store(),testHttp:(u,m,j,b,t,a,s,c,h)=>Task.FromResult(new MacHttpResponse(200,Encoding.UTF8.GetBytes(field=="body"?"<html>synthetic-password</html>":"<html>safe</html>"),field=="contentType"?"text/synthetic-password":"text/html",field=="location"?"/Users/synthetic-password":"")));
+        Assert.False(result["ok"]!.GetValue<bool>()); Assert.Equal("USERS_PRIVATE_RESPONSE_REFUSED",result["code"]!.GetValue<string>()); Assert.DoesNotContain("synthetic-password",result.ToJsonString());
+    }
+    [Fact]
+    public async Task NewPasswordInTheAnswerIsStillRefusedWhole() {
+        var store=new Store(); var entry=new string('a',64);
+        store.Write("SSAM/Agent/aaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbb/O11/tenant.example/UsersPassword/"+entry,new JsonObject { ["username"]="ken",["password"]="new-synthetic-value" });
+        var envelope=UsersRequest("session=a"); var request=envelope["request"]!.AsObject(); request["method"]="POST"; request["url"]="https://tenant.example/Users/User_Edit.aspx";
+        request["fields"]=new JsonArray(); request["secretRefs"]=new JsonArray(new JsonObject { ["field"]="x$wtPasswordInput",["kind"]="password",["part"]="password",["entry"]=entry });
+        var result=await MacPrivateBackend.ExecuteAsync(envelope,default,testStore:store,testHttp:(u,m,j,b,t,a,s,c,h)=>Task.FromResult(new MacHttpResponse(200,Encoding.UTF8.GetBytes("<html>new-synthetic-value</html>"),"text/html","")));
+        Assert.Equal("USERS_PRIVATE_RESPONSE_REFUSED",result["code"]!.GetValue<string>());
+    }
+    // The same rule on the Windows helper's path: the helper returns the page as it came, and what leaves the agent has no session cookie.
+    [Fact]
+    public async Task WindowsPathTakesSessionCookieEchoOutAndLeavesCommonValuesAlone() {
+        const string cookie="0123456789abcdef0123456789abcdef";
+        var root=Path.Combine(Path.GetTempPath(),"win-cookie-"+Guid.NewGuid().ToString("N"));
+        var users=new UsersKinds(root,"synthetic",root) { ForceWindows=true, Lookup=_=>Task.FromResult(new[]{"93.184.216.34"}) };
+        users.HelperCall=(mode,host,input)=>Task.FromResult(mode=="login"
+            ? new JsonObject { ["ok"]=true,["authenticated"]=true,["setCookie"]=new JsonArray(Convert.ToBase64String(Encoding.UTF8.GetBytes("session="+cookie+"; path=/")),Convert.ToBase64String(Encoding.UTF8.GetBytes("lang=en; path=/"))) }
+            : new JsonObject { ["ok"]=true,["available"]=true,["status"]=200,["body"]=Convert.ToBase64String(Encoding.UTF8.GetBytes("<html>"+cookie+" en</html>")),["location"]="",["contentType"]=Convert.ToBase64String(Encoding.UTF8.GetBytes("text/html")),["setCookie"]=new JsonArray() });
+        users.ApplyLoginCompletion("tenant.example","{\"ok\":true,\"saved\":true,\"remembered\":false,\"privateCredential\":{\"username\":\"synthetic\",\"password\":\"synthetic-password\"}}",0);
+        await users.Execute(new JsonObject { ["op"]="login",["host"]="tenant.example" },default);
+        var result=await users.Execute(new JsonObject { ["op"]="request",["host"]="tenant.example",["url"]="https://tenant.example/Users/User_List.aspx" },default);
+        Assert.Equal("<html>[redacted] en</html>",Decoded(result!["body"])); Assert.NotNull(result["notes"]);
     }
 
     [Fact]
-    public async Task FullUsersKindReportsUncertainPostAfterCookieEchoRefusal() {
+    public async Task FullUsersKindReportsUncertainPostAfterPasswordEchoRefusal() {
         var root=Path.Combine(Path.GetTempPath(),"mac-cookie-post-"+Guid.NewGuid().ToString("N")); var posts=0;
         var users=new UsersKinds(root,"synthetic",root) { ForceMac=true, Lookup=_=>Task.FromResult(new[]{"93.184.216.34"}) };
         users.MacBackend=(envelope,ct)=>MacPrivateBackend.ExecuteAsync(envelope,ct,testStore:new Store(),testHttp:(uri,method,jar,body,type,auth,scheme,c,h)=> {
-            if(method=="POST") { posts++; jar.Add(uri,new System.Net.Cookie("session","sentinel-new-cookie","/")); return Task.FromResult(new MacHttpResponse(200,Encoding.UTF8.GetBytes("sentinel-new-cookie"),"text/html","")); }
+            if(method=="POST") { posts++; return Task.FromResult(new MacHttpResponse(200,Encoding.UTF8.GetBytes("synthetic-password"),"text/html","")); }
             return Task.FromResult(new MacHttpResponse(200,Encoding.UTF8.GetBytes("<html><form method='post' action='User_List.aspx'><input type='hidden' name='__OSVSTATE' value='s'><input id='x_wtSearchInput' name='s'><input type='submit' name='b' value='Search'></form></html>"),"text/html",""));
         });
         users.ApplyLoginCompletion("tenant.example","{\"ok\":true,\"saved\":true,\"remembered\":false,\"privateCredential\":{\"username\":\"synthetic\",\"password\":\"synthetic-password\"}}",0);

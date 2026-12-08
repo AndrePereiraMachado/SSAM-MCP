@@ -376,6 +376,7 @@ export function createUsersKind({ dataRoot, runtimeRoot = path.resolve(path.dirn
   async function send(host, url, method, fields = [], secretRefs = []) {
     const generation = generations.get(host) ?? 0;
     const secret = memory.get(host)?.password;
+    const cookieSecrets = jars.secrets(host);
     const input = privateInput(host, { url, method, fields, secretRefs, cookie: cookieHeader(host) });
     const value = await helperCall(base('request', host), input, method === 'POST' ? null : false);
     settle();
@@ -391,9 +392,22 @@ export function createUsersKind({ dataRoot, runtimeRoot = path.resolve(path.dirn
     storeCookies(host, value.setCookie);
     const html = Buffer.from(value.body ?? '', 'base64').toString('utf8');
     if (isLoginPage(html)) { jars.delete(host); unproven.delete(host); } else if (value.status === 200 && unproven.delete(host)) setFailures(host, 0);
-    return { status: value.status, location: value.location ?? '', contentType: value.contentType ?? '', body: value.body ?? '', html };
+    // What leaves this machine has no session cookie in it, the one sent or the one this answer set: a page that echoes one is read without
+    // it. Only a value with the size of a secret is looked for (cookieSecretGrade): the same rule on Windows and on the Mac.
+    const answer = { status: value.status, location: value.location ?? '', contentType: value.contentType ?? '', body: value.body ?? '', html };
+    cookieSecrets.push(...jars.secrets(host));
+    if (cookieSecrets.length) {
+      const redactor = createSecretRedactor(); redactor.add(cookieSecrets);
+      for (const field of ['body', 'location', 'contentType']) {
+        const raw = Buffer.from(answer[field], 'base64').toString('utf8');
+        if (field === 'contentType' && /^[a-z]+\/[a-z0-9.+-]+(?:;\s*charset=[a-z0-9-]+)?$/i.test(raw)) continue;
+        const clean = redactor.text(raw);
+        if (clean !== raw) { answer[field] = Buffer.from(clean).toString('base64'); answer.notes = ['Sensitive authentication values were removed from the response.']; }
+      }
+    }
+    return answer;
   }
-  const answerOf = ({ status, location, contentType, body }) => ({ status, location, contentType, body });
+  const answerOf = ({ status, location, contentType, body, notes }) => ({ status, location, contentType, body, ...(notes ? { notes } : {}) });
   async function readPage(host, route) {
     const page = await send(host, `https://${host}${route}`, 'GET');
     if (page.status !== 200 || isLoginPage(page.html)) throw new PageNotKnown(route);

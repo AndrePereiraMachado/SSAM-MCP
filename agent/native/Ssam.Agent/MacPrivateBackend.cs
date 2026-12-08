@@ -179,18 +179,27 @@ internal static class MacPrivateBackend
             var saved = store.Read(prefix + host + "/UsersPassword/" + referenceEntry) ?? throw Fail("USERS_PRIVATE_REQUEST_FAILED"); var password = S(saved["password"]); secrets.Add(password); fields.Add(new(field, password));
         }
         var jar = new CookieContainer(); if (S(request["cookie"]).Length > 0) jar.SetCookies(uri, S(request["cookie"]).Replace("; ", ", "));
-        foreach (Cookie cookie in jar.GetAllCookies()) secrets.Add(cookie.Value);
+        // A password refuses the whole answer. A session cookie that a page echoes is taken out of it, and only if it has the size of
+        // a secret: a short or common value (1, en, true) is in every page, and refusing on it took every Users page away.
+        var cookieSecrets = new List<string>();
+        void KeepCookies() { foreach (Cookie cookie in jar.GetAllCookies()) if (CookieSensitivity.IsSecretGrade(cookie.Name, cookie.Value)) cookieSecrets.Add(cookie.Value); }
+        KeepCookies();
         var bytes = method == "POST" ? await new FormUrlEncodedContent(fields).ReadAsByteArrayAsync(token) : null;
         var response = await http(uri, method, jar, bytes, "application/x-www-form-urlencoded", "", "Bearer", token, null);
         if (response.Body.Length > 262144) throw Fail("USERS_PAGE_TOO_LARGE");
-        foreach (Cookie cookie in jar.GetAllCookies()) secrets.Add(cookie.Value);
-        var body = Encoding.UTF8.GetString(response.Body); var location = response.Location;
         // A cookie may be replaced by this response. Keep both generations in the guard.
+        KeepCookies();
+        var body = Encoding.UTF8.GetString(response.Body); var location = response.Location; var contentType = response.ContentType;
         // Exact canonical MIME constants are public protocol metadata, never echoed opaque data.
+        var canonical = CredentialKinds.ResponseType(contentType) == contentType;
         if (CredentialKinds.RedactText(secrets, body) != body || CredentialKinds.RedactText(secrets, location) != location ||
-            CredentialKinds.ResponseType(response.ContentType) != response.ContentType && CredentialKinds.RedactText(secrets, response.ContentType) != response.ContentType)
+            !canonical && CredentialKinds.RedactText(secrets, contentType) != contentType)
             throw Fail("USERS_PRIVATE_RESPONSE_REFUSED");
-        return new() { ["ok"] = true, ["status"] = response.Status, ["body"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(body)), ["location"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(location)), ["contentType"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(response.ContentType)), ["setCookie"] = UsersCookies(jar) };
+        var cleanBody = CredentialKinds.RedactText(cookieSecrets, body); var cleanLocation = CredentialKinds.RedactText(cookieSecrets, location);
+        var cleanType = canonical ? contentType : CredentialKinds.RedactText(cookieSecrets, contentType);
+        var result = new JsonObject { ["ok"] = true, ["status"] = response.Status, ["body"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(cleanBody)), ["location"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(cleanLocation)), ["contentType"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(cleanType)), ["setCookie"] = UsersCookies(jar) };
+        if (cleanBody != body || cleanLocation != location || cleanType != contentType) result["notes"] = new JsonArray("Sensitive authentication values were removed from the response.");
+        return result;
     }
     private static JsonArray UsersCookies(CookieContainer jar) { var result = new JsonArray(); foreach (Cookie cookie in jar.GetAllCookies()) result.Add((JsonNode?)JsonValue.Create(Convert.ToBase64String(Encoding.UTF8.GetBytes(cookie.Name + "=" + cookie.Value + "; path=" + cookie.Path)))); return result; }
     private static string? Attr(string tag, string name) { var match = Regex.Match(tag, "\\b" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", RegexOptions.IgnoreCase); return match.Success ? WebUtility.HtmlDecode(match.Groups[1].Value + match.Groups[2].Value + match.Groups[3].Value) : null; }
