@@ -7,7 +7,7 @@ import { studioBuildPlan, coverageMatrix } from '../../scripts/studio-build-plan
 test('current Studio builds require their own references and retain unproven live status', t => {
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'current-studios-'));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
- for(const [lane,version,entry] of [['odc','1.7.35.11210','ODCStudio'],['o11','11.55.100.65504','ServiceStudio']]) {
+ for(const [lane,version,entry] of [['odc','1.7.36.11310','ODCStudio'],['o11','11.55.100.65504','ServiceStudio']]) {
   const dir=path.join(root,lane);fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir,entry+'.dll'),'fixture');
   fs.writeFileSync(path.join(dir,entry+'.runtimeconfig.json'),JSON.stringify({runtimeOptions:{tfm:'net10.0'}}));

@@ -6,7 +6,7 @@ import path from 'node:path';
 // version numbers (vendors can skip releases).
 export const STUDIO_WINDOW = Object.freeze({
   asOf: '2026-12-08',
-  odc: Object.freeze(['1.7.35', '1.7.30', '1.7.29', '1.7.28']),
+  odc: Object.freeze(['1.7.36', '1.7.35', '1.7.30', '1.7.29', '1.7.28']),
   o11: Object.freeze(['11.55.100', '11.55.94', '11.55.93', '11.55.92'])
 });
 
