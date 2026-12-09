@@ -6,9 +6,11 @@
 //     when the instance is disposed that connection is dropped after the command was already written: an unknown
 //     outcome. And between two commands the old socket may still accept for a moment before it is closed.
 // So, on Unix, the agent itself (1) sends one command at a time per pipe and, when another command of this agent is still
-// running there, answers BRIDGE_BUSY after connectMs with nothing written (the Windows answer); and (2) connects only to a
-// socket file that is not the one of the previous command (another inode), checked again once connected, so a command
-// is never written to an instance about to close. ENOENT and ECONNREFUSED (the gap between two instances) are tried again
+// running there, answers BRIDGE_BUSY after connectMs with nothing written (the Windows answer); and (2) never writes again
+// to a socket file that took a command and gave no answer (the same inode), checked again once connected. A socket that
+// answered stays usable: since the bridge serves each connection on its own instance and creates the next one before the
+// previous is disposed, its instances share one socket file for the whole Studio session, and requiring another inode after
+// every answer left one command per Studio. ENOENT and ECONNREFUSED (the gap between two instances) are tried again
 // until connectMs, as ENOENT is on Windows, and so is a connection that was not accepted in its attempt (nothing written;
 // at the end PIPE_CONNECT_TIMEOUT, never "not attached"). Each attempt gets at least ATTEMPT_FLOOR_MS, so the socket's own
 // answer decides near the end of connectMs (review B1). Limit: a process outside this agent that talks to the same pipe is
@@ -25,7 +27,7 @@ export const UNIX_PATH_MAX = 103;
 // connectMs the socket's own answer decides, not a timer of 1 ms racing it. A call may end up to this much after connectMs.
 export const ATTEMPT_FLOOR_MS = 250;
 const busy = new Map(); // socket path -> true while a command of this agent runs there
-const served = new Map(); // socket path -> identity (ino:birthtime) of the instance that served the last command
+const served = new Map(); // socket path -> identity (ino:birthtime) of the instance that took a command and has not answered it
 const identityOf = stat => (stat ? stat.ino + ':' + (stat.birthtimeMs ?? stat.ctimeMs) : null);
 
 // pipeCall-compatible: (pid, version, args, options) -> the reply line. folders(pid) -> the folders to look in (the
@@ -88,6 +90,7 @@ function attempt(file, identity, args, { connectMs, timeoutMs = replyTimeoutMs(a
       const newline = chunk.indexOf(0x0a);
       if (newline < 0) { chunks.push(chunk); return; }
       chunks.push(chunk.subarray(0, newline));
+      if (served.get(file) === identity) served.delete(file);
       finish(null, Buffer.concat(chunks).toString('utf8').replace(/\r$/, ''));
     });
     socket.on('end', () => finish(new PipeError(`ODC bridge closed ${args[0]} without a reply`, { code: 'PIPE_NO_REPLY', sent })));

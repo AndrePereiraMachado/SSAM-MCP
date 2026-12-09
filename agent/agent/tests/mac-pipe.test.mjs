@@ -1,5 +1,6 @@
 // The ODC bridge pipe on macOS (lib/odc-pipe-unix.mjs): one command at a time per pipe (BRIDGE_BUSY with nothing written,
-// as Windows answers EBUSY), never a write to the instance that served the previous command (its inode), ENOENT and
+// as Windows answers EBUSY), never a second write to an instance that took a command and gave no answer (its inode), while
+// one that answered takes the next command (the bridge keeps one socket file for the whole Studio session), ENOENT and
 // ECONNREFUSED tried again until connectMs, an instance that changes while connecting gets nothing. The socket file is a
 // fake stat; the bytes go through a local pipe server standing for the bridge.
 import { test } from 'node:test';
@@ -39,19 +40,19 @@ function clock(onSleep = () => {}) {
 const DIR = '/var/folders/ab/T/';
 const FILE = DIR + unixPipeName('v97', 501);
 
-test('a command goes to the Studio temp folder socket and the reply line comes back; the next one waits for a new instance', async () => {
+test('a command goes to the Studio temp folder socket and the reply line comes back; the next one goes to the same socket, which answered', async () => {
   resetUnixPipes();
   const bridge = await fakeBridge();
   try {
-    let identity = { ino: 1, birthtimeMs: 10 };
-    const c = clock(n => { if (n === 3) identity = { ino: 2, birthtimeMs: 20 }; });
+    const identity = { ino: 1, birthtimeMs: 10 };
+    const c = clock();
     const call = createUnixPipe({ folders: async pid => { assert.equal(pid, 501); return ['/tmp/', DIR]; } });
     const options = { stat: file => (file === FILE ? identity : undefined), connect: file => { assert.equal(file, FILE); return net.createConnection(bridge.name); }, now: c.now, sleep: c.sleep };
     assert.equal(await call(501, 'v97', ['status', 'brief'], options), JSON.stringify({ ok: true, line: 'status brief' }));
     assert.equal(c.sleeps(), 0);
-    // Same inode as the instance that served the last command: wait until the bridge made a new one.
+    // Same inode as the instance that answered the last command: the bridge keeps one socket file for the whole Studio session.
     assert.equal(await call(501, 'v97', ['auth-status'], options), JSON.stringify({ ok: true, line: 'auth-status' }));
-    assert.equal(c.sleeps(), 3);
+    assert.equal(c.sleeps(), 0);
     assert.deepEqual(bridge.lines, ['status brief', 'auth-status']);
   } finally { await bridge.close(); }
 });
@@ -108,6 +109,11 @@ test('a reply that does not come is an unknown outcome (sent); a socket path mac
     const call = createUnixPipe({ folders: async () => [DIR] });
     await assert.rejects(call(501, 'v97', ['status'], { stat: () => ({ ino: 3 }), connect: () => net.createConnection(bridge.name), timeoutMs: 100 }),
       e => e.code === 'PIPE_REPLY_TIMEOUT' && e.sent === true);
+    // The socket that took that command and gave no answer is not written again while it is the same one.
+    const c = clock();
+    await assert.rejects(call(501, 'v97', ['status'], { stat: () => ({ ino: 3 }), connect: () => assert.fail('a silent socket is not written again'), connectMs: 500, now: c.now, sleep: c.sleep }),
+      e => e.code === 'BRIDGE_NOT_ATTACHED' && e.sent === false);
+    assert.deepEqual(bridge.lines, ['status']);
   } finally { await bridge.close(); }
   const long = createUnixPipe({ folders: async () => ['/' + 'x'.repeat(UNIX_PATH_MAX) + '/'] });
   await assert.rejects(long(501, 'v97', ['status'], { stat: () => ({ ino: 1 }) }), e => e.code === 'PIPE_TRANSPORT' && e.sent === false && /cannot open it/.test(e.message));
