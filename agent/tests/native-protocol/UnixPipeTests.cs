@@ -81,8 +81,7 @@ public sealed class UnixPipeTests
                 {
                     string? line;
                     using (var reader = new StreamReader(served, Encoding.UTF8, leaveOpen: true)) line = await reader.ReadLineAsync(deadline.Token);
-                    await served.WriteAsync(Encoding.UTF8.GetBytes(line + "-" + i + "
-"), deadline.Token);
+                    await served.WriteAsync(Encoding.UTF8.GetBytes(line + "-" + i + "\n"), deadline.Token);
                 }
             }
         }
