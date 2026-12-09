@@ -2,9 +2,8 @@
 // at Path.GetTempPath() + "CoreFxPipe_" + name of the Studio process: <its temp folder>/CoreFxPipe_ODC3-Bridge-<v>-<pid>.
 // The line protocol is the Windows one (odc-pipe.mjs, kept byte-equal to the server's copy); what differs is "busy":
 //   - Windows: while the single pipe instance serves a command, another client gets EBUSY (nothing written).
-//   - Unix: the listening socket stays open while the instance lives, so another client CONNECTS and waits in the queue;
-//     when the instance is disposed that connection is dropped after the command was already written: an unknown
-//     outcome. And between two commands the old socket may still accept for a moment before it is closed.
+//   - Unix: the listening socket stays open while any instance lives, so another client CONNECTS and waits in the queue,
+//     and a command written to a bridge that does not answer is an unknown outcome.
 // So, on Unix, the agent itself (1) sends one command at a time per pipe and, when another command of this agent is still
 // running there, answers BRIDGE_BUSY after connectMs with nothing written (the Windows answer); and (2) never writes again
 // to a socket file that took a command and gave no answer (the same inode), checked again once connected. A socket that
