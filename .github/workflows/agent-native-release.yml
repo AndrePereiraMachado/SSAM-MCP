@@ -199,7 +199,7 @@ jobs:
               pack: hello.pack, credentialStored: fs.existsSync(path.join(data, 'private/credential')),
               native: createHash('sha256').update(fs.readFileSync(path.join(pack, manifest.nativeCore.path))).digest('hex') };
             console.log(JSON.stringify(summary, null, 2));
-            if (hello.agent.version !== '0.4.15-native' || hello.agent.runtime !== 'native-aot' || hello.agent.platform !== 'darwin') throw new Error('unexpected agent');
+            if (hello.agent.version !== '0.4.16-native' || hello.agent.runtime !== 'native-aot' || hello.agent.platform !== 'darwin') throw new Error('unexpected agent');
             if (JSON.stringify(hello.pack.odcBridges) !== '["v112"]' || hello.pack.odcBridge !== 'v112') throw new Error('unexpected ODC bridges');
             if (hello.pack.o11BuiltFor !== '11.55.100' || manifest.odcBuiltFor !== '1.7.36.11310') throw new Error('unexpected Studio build targets');
             if (manifest.bridgeOffer !== false) throw new Error('Remote bridge offers must remain disabled');
