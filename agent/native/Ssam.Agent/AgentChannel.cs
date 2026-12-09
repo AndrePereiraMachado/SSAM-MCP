@@ -134,7 +134,8 @@ internal sealed class AgentChannel : IDisposable
     // machine for a hosted server, always in the hello (the Node agent's 0.3.12).
     // 0.4.13-native: expire private Portal sessions with their access tokens.
     // 0.4.14-native: bridges trusted by the Ed25519 manifest alone (no Authenticode anchor); an empty anchor says bridgeOffer false.
-    internal const string AgentVersion = "0.4.14-native";
+    // 0.4.15-native: a cookie is sought in a Users page only when it is secret-grade, and is redacted there, never a refusal (app 0.2.13).
+    internal const string AgentVersion = "0.4.15-native";
     // pack.json bridgeOffer false: a pack built without the bridge trust anchors (the owner's unsigned test app) never asks for offers;
     // 0.4.14-native: nor a core built with an empty Ed25519 anchor (BridgeTrust.ManifestPublicKey), which could verify no offer.
     internal const string NoAnchorsReason = "This agent package was built without the bridge trust anchors (a test build); it uses only its bundled bridges.";
