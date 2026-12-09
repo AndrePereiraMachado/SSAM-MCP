@@ -25,18 +25,34 @@ public sealed class UnixPipeTests
             Assert.Equal("BRIDGE_BUSY", busy.Code); Assert.False(busy.Sent);
             await wire.WriteAsync("ok\n"u8.ToArray(), deadline.Token);
             Assert.Equal("ok", await first);
-            var old = await Assert.ThrowsAsync<AgentFault>(() => client.Call([file], ["stop"], 50, 2000, deadline.Token));
-            Assert.Equal("BRIDGE_NOT_ATTACHED", old.Code); Assert.False(old.Sent);
+            // The bridge keeps one socket file for the whole Studio session: a socket that answered takes the next command.
+            var again = client.Call([file], ["status"], 500, 2000, deadline.Token);
+            using (var same = await listener.AcceptAsync(deadline.Token))
+            using (var sameWire = new NetworkStream(same, false))
+            {
+                await sameWire.ReadExactlyAsync(request, deadline.Token);
+                Assert.Equal("status\n", Encoding.UTF8.GetString(request));
+                await sameWire.WriteAsync("again\n"u8.ToArray(), deadline.Token);
+                Assert.Equal("again", await again);
+            }
             Assert.Equal(0, peer.Available);
-            identity = "socket-2";
             var next = client.Call([file], ["status"], 500, 50, deadline.Token);
             using var second = await listener.AcceptAsync(deadline.Token);
             using var secondWire = new NetworkStream(second, false);
             await secondWire.ReadExactlyAsync(request, deadline.Token);
             var timeout = await Assert.ThrowsAsync<AgentFault>(() => next);
             Assert.Equal("PIPE_REPLY_TIMEOUT", timeout.Code); Assert.True(timeout.Sent); Assert.Null(timeout.Executed);
+            // A socket that took a command and gave no answer is not written again until it is a new one.
             var noRepeat = await Assert.ThrowsAsync<AgentFault>(() => client.Call([file], ["status"], 50, 1000, deadline.Token));
-            Assert.False(noRepeat.Sent);
+            Assert.Equal("BRIDGE_NOT_ATTACHED", noRepeat.Code); Assert.False(noRepeat.Sent);
+            Assert.Equal(0, second.Available);
+            identity = "socket-2";
+            var fresh = client.Call([file], ["status"], 500, 2000, deadline.Token);
+            using var third = await listener.AcceptAsync(deadline.Token);
+            using var thirdWire = new NetworkStream(third, false);
+            await thirdWire.ReadExactlyAsync(request, deadline.Token);
+            await thirdWire.WriteAsync("ok\n"u8.ToArray(), deadline.Token);
+            Assert.Equal("ok", await fresh);
         }
         finally { listener.Close(); File.Delete(file); }
     }

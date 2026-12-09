@@ -5,8 +5,11 @@ using System.Text;
 namespace Ssam.Agent;
 
 // A Unix NamedPipeServerStream accepts queued clients even while it is serving
-// another operation. Serialize locally and require a new socket inode before
-// writing the next command. Never retry after any write may have reached Studio.
+// another operation. Serialize locally. A socket that took a command and gave no
+// answer is never written again: only a new socket inode is. A socket that answered
+// stays usable: the bridge keeps one socket file for the whole Studio session (its
+// instances share one listener), so requiring a new inode after every answer left
+// one command per Studio. Never retry after any write may have reached Studio.
 internal sealed class UnixStudioPipe(Func<string, string?> identity)
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new(StringComparer.Ordinal);
@@ -41,8 +44,10 @@ internal sealed class UnixStudioPipe(Func<string, string?> identity)
                         using var stream = new NetworkStream(socket, ownsSocket: false);
                         sent = true; served[file] = current;
                         await stream.WriteAsync(Encoding.UTF8.GetBytes(string.Join(' ', words) + "\n"), deadline.Token);
-                        return (await new BoundedLines(stream, 256 * 1024 * 1024).ReadAsync(deadline.Token))?.TrimEnd('\r')
+                        var reply = (await new BoundedLines(stream, 256 * 1024 * 1024).ReadAsync(deadline.Token))?.TrimEnd('\r')
                             ?? throw Fault("PIPE_NO_REPLY", "The Studio closed without a reply; inspect its evidence before retrying", true);
+                        served.TryRemove(new KeyValuePair<string, string>(file, current));
+                        return reply;
                     }
                     catch (OperationCanceledException) when (!token.IsCancellationRequested)
                     {
