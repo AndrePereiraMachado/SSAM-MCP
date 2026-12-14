@@ -201,7 +201,7 @@ jobs:
             console.log(JSON.stringify(summary, null, 2));
             if (hello.agent.version !== '0.4.16-native' || hello.agent.runtime !== 'native-aot' || hello.agent.platform !== 'darwin') throw new Error('unexpected agent');
             if (JSON.stringify(hello.pack.odcBridges) !== '["v112"]' || hello.pack.odcBridge !== 'v112') throw new Error('unexpected ODC bridges');
-            if (hello.pack.o11BuiltFor !== '11.55.100' || manifest.odcBuiltFor !== '1.7.36.11310') throw new Error('unexpected Studio build targets');
+            if (hello.pack.o11BuiltFor !== '11.55.101' || manifest.odcBuiltFor !== '1.7.37.11335') throw new Error('unexpected Studio build targets');
             if (manifest.bridgeOffer !== false) throw new Error('Remote bridge offers must remain disabled');
             if (!hello.agent.kinds.includes('credential.session') || !hello.agent.kinds.includes('document.fetch')) throw new Error('Required r40 kinds missing');
             if (summary.credentialStored) throw new Error('the throwaway credential was stored');
